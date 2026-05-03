@@ -336,6 +336,149 @@ class TournamentProvider extends ChangeNotifier {
     }
   }
 
+  /// Update player name globally and match score locally
+  Future<void> updatePlayerNameAndScore({
+    required String matchId,
+    required String playerId,
+    required String newName,
+    required int newScore,
+    required bool isPlayerA,
+  }) async {
+    if (_currentTournament == null) {
+      _errorMessage = 'No tournament loaded';
+      notifyListeners();
+      return;
+    }
+
+    try {
+      // Update the participant's name globally
+      final participantIndex =
+          _currentTournament!.participants.indexWhere((p) => p.id == playerId);
+      if (participantIndex != -1) {
+        final updatedParticipant = _currentTournament!
+            .participants[participantIndex]
+            .copyWith(name: newName);
+        _currentTournament!.participants[participantIndex] = updatedParticipant;
+      }
+
+      // Update the match score
+      final matchIndex =
+          _currentTournament!.matches.indexWhere((m) => m.id == matchId);
+      if (matchIndex != -1) {
+        final match = _currentTournament!.matches[matchIndex];
+
+        int newPlayerAScore = match.playerAScore;
+        int newPlayerBScore = match.playerBScore;
+
+        if (isPlayerA) {
+          newPlayerAScore = newScore;
+        } else {
+          newPlayerBScore = newScore;
+        }
+
+        // Calculate winning score using the bestOf enum's maxScore property
+        final winningScore = _currentTournament!.bestOfSeries.maxScore;
+
+        // Re-evaluate the winner
+        String? newWinnerId;
+        if (newPlayerAScore >= winningScore) {
+          newWinnerId = match.playerAId;
+        } else if (newPlayerBScore >= winningScore) {
+          newWinnerId = match.playerBId;
+        } else {
+          newWinnerId = null;
+        }
+
+        // Update the match with new scores and winner status
+        var updatedMatch = match.copyWith(
+          playerAScore: newPlayerAScore,
+          playerBScore: newPlayerBScore,
+          winnerId: newWinnerId,
+          isLocked: newWinnerId != null,
+        );
+
+        _currentTournament!.matches[matchIndex] = updatedMatch;
+
+        // Handle advancement and revocation logic
+        _handleBracketAdvancement(matchIndex, match.winnerId, newWinnerId);
+      }
+
+      // Save state
+      await _repository.saveTournament(_currentTournament!);
+      _checkIfTournamentComplete();
+      _errorMessage = null;
+    } catch (e) {
+      _errorMessage = e.toString();
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// Handle bracket advancement and revocation when a match winner changes
+  void _handleBracketAdvancement(
+    int currentMatchIndex,
+    String? oldWinnerId,
+    String? newWinnerId,
+  ) {
+    if (_currentTournament == null) return;
+
+    final currentMatch = _currentTournament!.matches[currentMatchIndex];
+
+    // Find the next match in the bracket tree
+    final nextMatchIndex = currentMatchIndex ~/ 2;
+
+    // Validate that the next match exists and is in the next round
+    if (nextMatchIndex < 0 ||
+        nextMatchIndex >= _currentTournament!.matches.length) {
+      return;
+    }
+
+    final nextMatch = _currentTournament!.matches[nextMatchIndex];
+    if (nextMatch.round != currentMatch.round + 1) {
+      return;
+    }
+
+    // Determine if current match is in the top or bottom slot
+    final isTopSlot = currentMatchIndex % 2 == 0;
+
+    // Update next match based on winner status
+    var updatedNextMatch = nextMatch;
+
+    if (newWinnerId != null) {
+      // Advancement: place the winner in the appropriate slot
+      if (isTopSlot) {
+        updatedNextMatch = updatedNextMatch.copyWith(playerAId: newWinnerId);
+      } else {
+        updatedNextMatch = updatedNextMatch.copyWith(playerBId: newWinnerId);
+      }
+    } else if (oldWinnerId != null && newWinnerId == null) {
+      // Revocation: clear the player from the next round and cascade
+      if (isTopSlot) {
+        updatedNextMatch = updatedNextMatch.copyWith(
+          playerAId: null,
+          playerAScore: 0,
+        );
+      } else {
+        updatedNextMatch = updatedNextMatch.copyWith(
+          playerBId: null,
+          playerBScore: 0,
+        );
+      }
+
+      // Cascade the revocation by clearing the winner from downstream matches
+      updatedNextMatch = updatedNextMatch.copyWith(winnerId: null);
+    }
+
+    _currentTournament!.matches[nextMatchIndex] = updatedNextMatch;
+
+    // If the next match had a winner and we're revoking, cascade the revocation
+    if (oldWinnerId != null &&
+        newWinnerId == null &&
+        nextMatch.winnerId != null) {
+      _handleBracketAdvancement(nextMatchIndex, nextMatch.winnerId, null);
+    }
+  }
+
   /// Get formatted tournament info
   String getTournamentInfo() {
     if (_currentTournament == null) return '';

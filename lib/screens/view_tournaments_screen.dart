@@ -7,7 +7,7 @@ import '../utils/app_theme.dart';
 import 'tournament_bracket_screen.dart';
 
 class ViewTournamentsScreen extends StatefulWidget {
-  const ViewTournamentsScreen({Key? key}) : super(key: key);
+  const ViewTournamentsScreen({super.key});
 
   @override
   State<ViewTournamentsScreen> createState() => _ViewTournamentsScreenState();
@@ -57,7 +57,7 @@ class _ViewTournamentsScreenState extends State<ViewTournamentsScreen> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
+                  const Icon(
                     Icons.error_outline,
                     size: 64,
                     color: AppTheme.errorColor,

@@ -6,7 +6,7 @@ import 'create_tournament_screen.dart';
 import 'view_tournaments_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({Key? key}) : super(key: key);
+  const HomeScreen({super.key});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -28,7 +28,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                    gradient: LinearGradient(
+                    gradient: const LinearGradient(
                       colors: [
                         AppTheme.primaryColor,
                         AppTheme.secondaryColor,
@@ -112,16 +112,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       final tournamentCount = provider.savedTournaments.length;
 
                       return ElevatedButton.icon(
-                        onPressed: () async {
-                          await Navigator.of(context).push(
+                        onPressed: () {
+                          Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (context) =>
                                   const ViewTournamentsScreen(),
                             ),
                           );
-                          // Reload tournaments and trigger state refresh
-                          await provider.loadAllTournaments();
-                          setState(() {});
                         },
                         icon: const Icon(Icons.list_alt, size: 24),
                         label: Text(

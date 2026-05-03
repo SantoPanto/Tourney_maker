@@ -6,7 +6,7 @@ import '../utils/app_theme.dart';
 import 'tournament_bracket_screen.dart';
 
 class CreateTournamentScreen extends StatefulWidget {
-  const CreateTournamentScreen({Key? key}) : super(key: key);
+  const CreateTournamentScreen({super.key});
 
   @override
   State<CreateTournamentScreen> createState() => _CreateTournamentScreenState();
@@ -188,10 +188,10 @@ class _CreateTournamentScreenState extends State<CreateTournamentScreen> {
             const SizedBox(height: 8),
             TextField(
               controller: _tournamentNameController,
-              decoration: InputDecoration(
+              decoration: const InputDecoration(
                 hintText: 'örneğin: "E-Sports Championship 2024"',
-                prefixIcon: const Icon(Icons.sports_esports,
-                    color: AppTheme.primaryColor),
+                prefixIcon:
+                    Icon(Icons.sports_esports, color: AppTheme.primaryColor),
               ),
             ),
             const SizedBox(height: 24),

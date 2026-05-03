@@ -6,7 +6,7 @@ import '../providers/tournament_provider.dart';
 import '../utils/app_theme.dart';
 
 class TournamentBracketScreen extends StatefulWidget {
-  const TournamentBracketScreen({Key? key}) : super(key: key);
+  const TournamentBracketScreen({super.key});
 
   @override
   State<TournamentBracketScreen> createState() =>
@@ -14,6 +14,8 @@ class TournamentBracketScreen extends StatefulWidget {
 }
 
 class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
+  bool _showPlayerNumbers = false;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -103,13 +105,38 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          'Best Of ${tournament.bestOfSeries.displayName}',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            color: AppTheme.primaryColor,
-                            fontWeight: FontWeight.w600,
-                          ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Best Of ${tournament.bestOfSeries.displayName}',
+                              style: const TextStyle(
+                                fontSize: 14,
+                                color: AppTheme.primaryColor,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            IconButton(
+                              icon: Icon(
+                                _showPlayerNumbers
+                                    ? Icons.visibility_off
+                                    : Icons.visibility,
+                                size: 20,
+                                color: AppTheme.primaryColor,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _showPlayerNumbers = !_showPlayerNumbers;
+                                });
+                              },
+                              tooltip: _showPlayerNumbers
+                                  ? 'Hide player numbers'
+                                  : 'Show player numbers',
+                              padding: const EdgeInsets.all(8),
+                              constraints: const BoxConstraints(
+                                  minWidth: 0, minHeight: 0),
+                            ),
+                          ],
                         ),
                         if (tournament.isCompleted)
                           Container(
@@ -224,7 +251,8 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
           (matchIndex) {
             final match = matches[matchIndex];
 
-            return _buildMatchCard(context, provider, match);
+            return _buildMatchCard(
+                context, provider, match, _showPlayerNumbers);
           },
         ),
       ],
@@ -235,6 +263,7 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
     BuildContext context,
     TournamentProvider provider,
     Match match,
+    bool showPlayerNumbers,
   ) {
     final tournament = provider.currentTournament!;
     final playerA = provider.getParticipant(match.playerAId);
@@ -265,6 +294,7 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
             match.playerAScore,
             winningScore,
             match.winnerId == match.playerAId,
+            showPlayerNumbers,
           ),
 
           // Divider
@@ -283,6 +313,7 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
             match.playerBScore,
             winningScore,
             match.winnerId == match.playerBId,
+            showPlayerNumbers,
           ),
         ],
       ),
@@ -298,9 +329,31 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
     int score,
     int winningScore,
     bool isWinner,
+    bool showPlayerNumbers,
   ) {
+    final tournament = provider.currentTournament!;
     final isEmptySlot = player == null;
     final textColor = isWinner ? AppTheme.successColor : Colors.white70;
+
+    // Get player number if showing numbers
+    String playerDisplayName;
+    if (isEmptySlot) {
+      playerDisplayName = '(TBD)';
+    } else {
+      final displayName = isWinner ? '${player.name} ✓' : player.name;
+
+      if (showPlayerNumbers &&
+          player.name.isNotEmpty &&
+          player.name != 'TBD' &&
+          player.name != '(TBD)') {
+        // Use player ID (unique identifier) instead of name to avoid duplicates
+        final playerIndex =
+            tournament.participants.indexWhere((p) => p.id == player.id) + 1;
+        playerDisplayName = '#$playerIndex  $displayName';
+      } else {
+        playerDisplayName = displayName;
+      }
+    }
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -313,12 +366,35 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
+          // Edit Button
+          if (!isEmptySlot &&
+              player.name.isNotEmpty &&
+              player.name != 'TBD' &&
+              player.name != '(TBD)')
+            IconButton(
+              icon: const Icon(Icons.edit),
+              iconSize: 18,
+              onPressed: () {
+                _showEditPlayerDialog(
+                  context,
+                  provider,
+                  match,
+                  isPlayerA,
+                  player,
+                  score,
+                );
+              },
+              padding: const EdgeInsets.all(4),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              color: AppTheme.primaryColor,
+            )
+          else
+            const SizedBox(width: 32),
+
           // Player Name
           Expanded(
             child: Text(
-              isEmptySlot
-                  ? '(TBD)'
-                  : (isWinner ? '${player.name} ✓' : player.name),
+              playerDisplayName,
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: isWinner ? FontWeight.w700 : FontWeight.w600,
@@ -398,6 +474,101 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  void _showEditPlayerDialog(
+    BuildContext context,
+    TournamentProvider provider,
+    Match match,
+    bool isPlayerA,
+    Participant player,
+    int currentScore,
+  ) {
+    final tournament = provider.currentTournament;
+    if (tournament == null) return;
+
+    final nameController = TextEditingController(text: player.name);
+    final scoreController =
+        TextEditingController(text: currentScore.toString());
+    final winningScore = (tournament.bestOfSeries.winningScore ~/ 2) + 1;
+
+    showDialog(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setState) {
+            bool isScoreValid = true;
+            String? scoreError;
+
+            try {
+              final score = int.parse(scoreController.text);
+              if (score < 0 || score > winningScore) {
+                isScoreValid = false;
+                scoreError = 'Skor 0 ile $winningScore arasında olmalıdır';
+              }
+            } catch (e) {
+              isScoreValid = false;
+              scoreError = 'Geçerli bir skor girin';
+            }
+
+            return AlertDialog(
+              title: const Text('Oyuncuyu Düzenle'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: nameController,
+                    decoration: const InputDecoration(
+                      labelText: 'Oyuncu Adı',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: scoreController,
+                    decoration: InputDecoration(
+                      labelText: 'Skor',
+                      border: const OutlineInputBorder(),
+                      errorText: scoreError,
+                      helperText: '0 - $winningScore',
+                    ),
+                    keyboardType: TextInputType.number,
+                    onChanged: (value) {
+                      setState(() {});
+                    },
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('İptal'),
+                ),
+                ElevatedButton(
+                  onPressed:
+                      isScoreValid && nameController.text.trim().isNotEmpty
+                          ? () {
+                              final newName = nameController.text.trim();
+                              final newScore = int.parse(scoreController.text);
+
+                              provider.updatePlayerNameAndScore(
+                                matchId: match.id,
+                                playerId: player.id,
+                                newName: newName,
+                                newScore: newScore,
+                                isPlayerA: isPlayerA,
+                              );
+                              Navigator.pop(context);
+                            }
+                          : null,
+                  child: const Text('Kaydet'),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 }
