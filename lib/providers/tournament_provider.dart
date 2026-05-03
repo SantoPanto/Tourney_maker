@@ -337,6 +337,7 @@ class TournamentProvider extends ChangeNotifier {
   }
 
   /// Update player name globally and match score locally
+  /// Update player name globally and match score locally
   Future<void> updatePlayerNameAndScore({
     required String matchId,
     required String playerId,
@@ -351,7 +352,7 @@ class TournamentProvider extends ChangeNotifier {
     }
 
     try {
-      // Update the participant's name globally
+      // 1. İsim Güncellemesi (Global)
       final participantIndex =
           _currentTournament!.participants.indexWhere((p) => p.id == playerId);
       if (participantIndex != -1) {
@@ -361,7 +362,7 @@ class TournamentProvider extends ChangeNotifier {
         _currentTournament!.participants[participantIndex] = updatedParticipant;
       }
 
-      // Update the match score
+      // 2. Skor Güncellemesi
       final matchIndex =
           _currentTournament!.matches.indexWhere((m) => m.id == matchId);
       if (matchIndex != -1) {
@@ -376,20 +377,19 @@ class TournamentProvider extends ChangeNotifier {
           newPlayerBScore = newScore;
         }
 
-        // Calculate winning score using the bestOf enum's maxScore property
         final winningScore = _currentTournament!.bestOfSeries.maxScore;
 
-        // Re-evaluate the winner
+        // Kazananı yeniden değerlendir
         String? newWinnerId;
         if (newPlayerAScore >= winningScore) {
           newWinnerId = match.playerAId;
         } else if (newPlayerBScore >= winningScore) {
           newWinnerId = match.playerBId;
-        } else {
-          newWinnerId = null;
-        }
+        } // Eğer ikisi de kazanma skoruna ulaşamadıysa newWinnerId 'null' kalır.
 
-        // Update the match with new scores and winner status
+        final oldWinnerId = match.winnerId;
+
+        // Maçı güncelle
         var updatedMatch = match.copyWith(
           playerAScore: newPlayerAScore,
           playerBScore: newPlayerBScore,
@@ -397,13 +397,20 @@ class TournamentProvider extends ChangeNotifier {
           isLocked: newWinnerId != null,
         );
 
+        // KESİN ÇÖZÜM: copyWith null atamalarını ezemiyorsa, json üzerinden zorla siliyoruz (Yeşil tik bug'ı için)
+        if (newWinnerId == null && oldWinnerId != null) {
+          final json = updatedMatch.toJson();
+          json['winnerId'] = null;
+          json['isLocked'] = false;
+          updatedMatch = Match.fromJson(json);
+        }
+
         _currentTournament!.matches[matchIndex] = updatedMatch;
 
-        // Handle advancement and revocation logic
-        _handleBracketAdvancement(matchIndex, match.winnerId, newWinnerId);
+        // İlerleme ve Geri Alma (Revocation) Fonksiyonunu Çağır (Index değil ID ile!)
+        _handleBracketAdvancement(match.id, oldWinnerId, newWinnerId);
       }
 
-      // Save state
       await _repository.saveTournament(_currentTournament!);
       _checkIfTournamentComplete();
       _errorMessage = null;
@@ -414,68 +421,71 @@ class TournamentProvider extends ChangeNotifier {
     }
   }
 
-  /// Handle bracket advancement and revocation when a match winner changes
+  /// Kazanan değiştiğinde ağacı ileri veya geriye doğru senkronize eder
   void _handleBracketAdvancement(
-    int currentMatchIndex,
+    String sourceMatchId,
     String? oldWinnerId,
     String? newWinnerId,
   ) {
     if (_currentTournament == null) return;
-
-    final currentMatch = _currentTournament!.matches[currentMatchIndex];
-
-    // Find the next match in the bracket tree
-    final nextMatchIndex = currentMatchIndex ~/ 2;
-
-    // Validate that the next match exists and is in the next round
-    if (nextMatchIndex < 0 ||
-        nextMatchIndex >= _currentTournament!.matches.length) {
-      return;
-    }
-
-    final nextMatch = _currentTournament!.matches[nextMatchIndex];
-    if (nextMatch.round != currentMatch.round + 1) {
-      return;
-    }
-
-    // Determine if current match is in the top or bottom slot
-    final isTopSlot = currentMatchIndex % 2 == 0;
-
-    // Update next match based on winner status
-    var updatedNextMatch = nextMatch;
+    if (oldWinnerId == newWinnerId) return; // Durum değişmediyse çık
 
     if (newWinnerId != null) {
-      // Advancement: place the winner in the appropriate slot
-      if (isTopSlot) {
-        updatedNextMatch = updatedNextMatch.copyWith(playerAId: newWinnerId);
-      } else {
-        updatedNextMatch = updatedNextMatch.copyWith(playerBId: newWinnerId);
-      }
+      // İLERLEME (Advancement): Yeni bir kazanan var, BracketGenerator halletsin
+      BracketGenerator.advancePlayerToNextRound(
+        _currentTournament!.matches,
+        newWinnerId,
+        sourceMatchId,
+      );
     } else if (oldWinnerId != null && newWinnerId == null) {
-      // Revocation: clear the player from the next round and cascade
-      if (isTopSlot) {
-        updatedNextMatch = updatedNextMatch.copyWith(
-          playerAId: null,
-          playerAScore: 0,
-        );
-      } else {
-        updatedNextMatch = updatedNextMatch.copyWith(
-          playerBId: null,
-          playerBScore: 0,
-        );
-      }
+      // GERİ ALMA (Revocation): Kazanan durumu iptal edildi, adamı üst turlardan sil
+      _cascadeRevocation(sourceMatchId);
+    }
+  }
 
-      // Cascade the revocation by clearing the winner from downstream matches
-      updatedNextMatch = updatedNextMatch.copyWith(winnerId: null);
+  /// Bir maçın iptal olan kazananını, sonraki tüm turlardan siler (Zincirleme/Cascade)
+  void _cascadeRevocation(String sourceMatchId) {
+    if (_currentTournament == null) return;
+
+    final sourceMatch =
+        _currentTournament!.matches.firstWhere((m) => m.id == sourceMatchId);
+
+    // Bu maçı 'ebeveyn' (parent) olarak referans alan bir sonraki hedef maçı ID ile bul
+    final nextMatchIndex = _currentTournament!.matches.indexWhere((m) =>
+        m.round == sourceMatch.round + 1 &&
+        (m.parentMatch1Id == sourceMatchId ||
+            m.parentMatch2Id == sourceMatchId));
+
+    if (nextMatchIndex == -1) return; // Sonraki maç yoksa (Final) çık
+
+    final nextMatch = _currentTournament!.matches[nextMatchIndex];
+    var updatedNextMatch = nextMatch;
+
+    // Oyuncu A slotundan mı B slotundan mı silinecek? JSON bypass kullanarak siliyoruz.
+    final json = updatedNextMatch.toJson();
+
+    if (nextMatch.parentMatch1Id == sourceMatchId) {
+      json['playerAId'] = null;
+      json['playerAScore'] = 0;
+    } else if (nextMatch.parentMatch2Id == sourceMatchId) {
+      json['playerBId'] = null;
+      json['playerBScore'] = 0;
     }
 
+    // Eğer sildiğimiz adam bir üst turda da maç kazandıysa, o kazanma durumunu da iptal et
+    bool needsCascade = updatedNextMatch.winnerId != null;
+
+    if (needsCascade) {
+      json['winnerId'] = null;
+      json['isLocked'] = false;
+    }
+
+    updatedNextMatch = Match.fromJson(json);
     _currentTournament!.matches[nextMatchIndex] = updatedNextMatch;
 
-    // If the next match had a winner and we're revoking, cascade the revocation
-    if (oldWinnerId != null &&
-        newWinnerId == null &&
-        nextMatch.winnerId != null) {
-      _handleBracketAdvancement(nextMatchIndex, nextMatch.winnerId, null);
+    // Eğer zincirleme reaksiyon gerekiyorsa fonksiyonu bir üst tur için tekrar çağır
+    if (needsCascade) {
+      _cascadeRevocation(updatedNextMatch.id);
     }
   }
 
